@@ -92,8 +92,8 @@ export default function BookingScreen({ route, navigation }) {
       apartment,
       rentalType,
       duration,
-      startDate: startDate.toISOString(),
-      endDate: endDate.toISOString(),
+      startDate: formatInputDate(startDate),
+      endDate: formatInputDate(endDate),
       totalAmount,
     });
 

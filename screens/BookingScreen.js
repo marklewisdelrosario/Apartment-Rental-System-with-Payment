@@ -35,7 +35,8 @@ export default function BookingScreen({ route, navigation }) {
     if (rentalType === "Daily") {
       date.setDate(date.getDate() + duration);
     } else {
-      date.setMonth(date.getMonth() + duration);
+      // Every month is exactly 30 days.
+      date.setDate(date.getDate() + duration * 30);
     }
 
     return date;

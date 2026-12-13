@@ -577,6 +577,12 @@ export default function PaymentScreen({ route }) {
               rental_type: rentalType,
               duration: Number(duration),
               start_date: formattedStartDate,
+
+              // Used when paying an existing pending reservation.
+              booking_id: bookingId
+                ? Number(bookingId)
+                : null,
+
               success_url: successUrl,
               cancel_url: cancelUrl,
             },

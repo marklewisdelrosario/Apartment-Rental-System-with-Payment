@@ -47,17 +47,9 @@ function getAdminSecret(): string | null {
     try {
       const parsed = JSON.parse(secretKeys);
 
-      if (typeof parsed === "string") {
-        return parsed;
-      }
-
-      if (parsed?.default) {
-        return parsed.default;
-      }
-
-      if (parsed?.service_role) {
-        return parsed.service_role;
-      }
+      if (typeof parsed === "string") return parsed;
+      if (parsed?.default) return parsed.default;
+      if (parsed?.service_role) return parsed.service_role;
     } catch {
       // Continue to other environment variables.
     }
@@ -208,6 +200,7 @@ async function expireOldPendingReservations(
   apartmentId: number,
   startDate: string,
   endDate: string,
+  excludeBookingId: number | null = null,
 ): Promise<boolean> {
   const pendingCutoffTime =
     Date.now() - RESERVATION_TIMEOUT_MS;
@@ -216,14 +209,23 @@ async function expireOldPendingReservations(
     pendingCutoffTime,
   ).toISOString();
 
+  let pendingQuery = admin
+    .from("bookings")
+    .select("id, created_at")
+    .eq("apartment_id", apartmentId)
+    .eq("status", "pending")
+    .lt("start_date", endDate)
+    .gt("end_date", startDate);
+
+  if (excludeBookingId !== null) {
+    pendingQuery = pendingQuery.neq(
+      "id",
+      excludeBookingId,
+    );
+  }
+
   const { data: pendingBookings, error: pendingError } =
-    await admin
-      .from("bookings")
-      .select("id, created_at")
-      .eq("apartment_id", apartmentId)
-      .eq("status", "pending")
-      .lt("start_date", endDate)
-      .gt("end_date", startDate);
+    await pendingQuery;
 
   if (pendingError) {
     throw new Error(
@@ -291,44 +293,20 @@ async function expireOldPendingReservations(
       !Number.isNaN(createdAt) &&
       createdAt < pendingCutoffTime;
 
-    // Never expire a paid reservation.
     if (isPaid) {
-      console.log(
-        "Paid reservation remains protected:",
-        id,
-      );
-
       activeReservationFound = true;
       continue;
     }
 
-    // Protect recent pending reservations for 10 minutes.
     if (!isOlderThan10Minutes && !isTerminal) {
-      console.log(
-        "Active pending reservation:",
-        id,
-      );
-
       activeReservationFound = true;
       continue;
     }
-
-    // Expire old unpaid or terminal reservations.
-    console.log(
-      "Expiring pending reservation:",
-      id,
-      "Payment status:",
-      paymentStatus,
-      "Cutoff:",
-      pendingCutoff,
-    );
 
     const { data: expiredBooking, error: expireError } =
       await admin
         .from("bookings")
-        .update({
-          status: "expired",
-        })
+        .update({ status: "expired" })
         .eq("id", id)
         .eq("status", "pending")
         .select("id")
@@ -343,9 +321,7 @@ async function expireOldPendingReservations(
     if (expiredBooking && paymentStatus === "pending") {
       const { error: expirePaymentError } = await admin
         .from("payments")
-        .update({
-          payment_status: "expired",
-        })
+        .update({ payment_status: "expired" })
         .eq("booking_id", id)
         .eq("payment_status", "pending");
 
@@ -356,10 +332,7 @@ async function expireOldPendingReservations(
       }
     }
 
-    console.log(
-      "Reservation expired:",
-      id,
-    );
+    console.log("Reservation expired:", id);
   }
 
   return activeReservationFound;
@@ -385,6 +358,7 @@ Deno.serve(async (req: Request) => {
 
   let admin: ReturnType<typeof getAdminClient> | null = null;
   let bookingId: number | null = null;
+  let isExistingBooking = false;
   let paymentSaved = false;
 
   try {
@@ -412,10 +386,7 @@ Deno.serve(async (req: Request) => {
 
     if (!authorization?.startsWith("Bearer ")) {
       return jsonResponse(
-        {
-          error:
-            "Missing authentication token. Please sign in again.",
-        },
+        { error: "Missing authentication token. Please sign in again." },
         401,
       );
     }
@@ -437,16 +408,8 @@ Deno.serve(async (req: Request) => {
       await authClient.auth.getUser(accessToken);
 
     if (authError || !authData.user) {
-      console.error(
-        "Authentication error:",
-        authError?.message,
-      );
-
       return jsonResponse(
-        {
-          error:
-            "Your session is invalid or expired. Please sign in again.",
-        },
+        { error: "Your session is invalid or expired. Please sign in again." },
         401,
       );
     }
@@ -493,13 +456,16 @@ Deno.serve(async (req: Request) => {
     const duration = Number(body?.duration);
     const startDate = body?.start_date;
 
+    const existingBookingId =
+      body?.booking_id != null
+        ? Number(body.booking_id)
+        : null;
+
     const successUrl = body?.success_url;
     const cancelUrl = body?.cancel_url;
-    console.log("REQUEST SUCCESS URL:", successUrl);
-    console.log("REQUEST CANCEL URL:", cancelUrl);
 
     // --------------------------------------------------
-    // 5. VALIDATE BOOKING DETAILS
+    // 5. VALIDATE REQUEST
     // --------------------------------------------------
 
     if (
@@ -514,9 +480,7 @@ Deno.serve(async (req: Request) => {
 
     if (!["Daily", "Monthly"].includes(rentalType)) {
       return jsonResponse(
-        {
-          error: "Rental type must be Daily or Monthly.",
-        },
+        { error: "Rental type must be Daily or Monthly." },
         400,
       );
     }
@@ -527,9 +491,7 @@ Deno.serve(async (req: Request) => {
       duration > 12
     ) {
       return jsonResponse(
-        {
-          error: "Rental duration must be between 1 and 12.",
-        },
+        { error: "Rental duration must be between 1 and 12." },
         400,
       );
     }
@@ -539,9 +501,18 @@ Deno.serve(async (req: Request) => {
       !isValidDate(startDate)
     ) {
       return jsonResponse(
-        {
-          error: "Invalid start date. Expected YYYY-MM-DD.",
-        },
+        { error: "Invalid start date. Expected YYYY-MM-DD." },
+        400,
+      );
+    }
+
+    if (
+      existingBookingId !== null &&
+      (!Number.isSafeInteger(existingBookingId) ||
+        existingBookingId <= 0)
+    ) {
+      return jsonResponse(
+        { error: "Invalid booking ID." },
         400,
       );
     }
@@ -562,9 +533,7 @@ Deno.serve(async (req: Request) => {
 
     if (startDate < getPhilippineToday()) {
       return jsonResponse(
-        {
-          error: "The start date cannot be in the past.",
-        },
+        { error: "The start date cannot be in the past." },
         400,
       );
     }
@@ -576,7 +545,93 @@ Deno.serve(async (req: Request) => {
     admin = getAdminClient();
 
     // --------------------------------------------------
-    // 7. GET APARTMENT DETAILS
+    // 7. VERIFY EXISTING BOOKING
+    // --------------------------------------------------
+
+    let existingBooking: any = null;
+    let existingPayment: any = null;
+
+    if (existingBookingId !== null) {
+      const { data, error } = await admin
+        .from("bookings")
+        .select(
+          "id, user_id, apartment_id, rental_type, duration, start_date, end_date, total_amount, status",
+        )
+        .eq("id", existingBookingId)
+        .maybeSingle();
+
+      if (error) {
+        throw new Error(
+          `Could not verify existing booking: ${error.message}`,
+        );
+      }
+
+      if (!data) {
+        return jsonResponse(
+          { error: "Booking not found." },
+          404,
+        );
+      }
+
+      existingBooking = data;
+
+      if (existingBooking.user_id !== user.id) {
+        return jsonResponse(
+          { error: "You are not authorized to pay for this booking." },
+          403,
+        );
+      }
+
+      if (existingBooking.status !== "pending") {
+        return jsonResponse(
+          { error: "Only pending bookings can be paid." },
+          409,
+        );
+      }
+
+      if (
+        Number(existingBooking.apartment_id) !== apartmentId ||
+        existingBooking.rental_type !== rentalType ||
+        Number(existingBooking.duration) !== duration ||
+        existingBooking.start_date !== startDate
+      ) {
+        return jsonResponse(
+          { error: "The payment details do not match the original booking." },
+          400,
+        );
+      }
+
+      const { data: payment, error: paymentError } =
+        await admin
+          .from("payments")
+          .select("id, payment_status")
+          .eq("booking_id", existingBookingId)
+          .maybeSingle();
+
+      if (paymentError) {
+        throw new Error(
+          `Could not check existing payment: ${paymentError.message}`,
+        );
+      }
+
+      existingPayment = payment;
+
+      if (
+        String(existingPayment?.payment_status || "").toLowerCase() ===
+        "paid"
+      ) {
+        return jsonResponse(
+          { error: "This booking has already been paid." },
+          409,
+        );
+      }
+
+      bookingId = existingBookingId;
+      isExistingBooking = true;
+    }
+
+    // --------------------------------------------------
+    // 8. GET APARTMENT DETAILS
     // --------------------------------------------------
 
     const { data: apartment, error: apartmentError } =
@@ -604,35 +659,43 @@ Deno.serve(async (req: Request) => {
       String(apartment.status).toLowerCase() !== "available"
     ) {
       return jsonResponse(
-        {
-          error:
-            "This apartment is not currently available.",
-        },
+        { error: "This apartment is not currently available." },
         409,
       );
     }
 
     // --------------------------------------------------
-    // 8. CALCULATE RENTAL AMOUNT
+    // 9. CALCULATE PAYMENT AMOUNT
     // --------------------------------------------------
 
-    const rate =
-      rentalType === "Daily"
-        ? Number(apartment.daily_rate ?? 0)
-        : Number(apartment.price ?? 0);
+    let totalAmount: number;
 
-    if (!Number.isFinite(rate) || rate <= 0) {
+    if (isExistingBooking && existingBooking) {
+      // Preserve the original reservation price.
+      totalAmount = Number(existingBooking.total_amount);
+    } else {
+      const rate =
+        rentalType === "Daily"
+          ? Number(apartment.daily_rate ?? 0)
+          : Number(apartment.price ?? 0);
+
+      if (!Number.isFinite(rate) || rate <= 0) {
+        return jsonResponse(
+          { error: `The ${rentalType} rental rate must be greater than zero.` },
+          400,
+        );
+      }
+
+      totalAmount =
+        Math.round(rate * duration * 100) / 100;
+    }
+
+    if (!Number.isFinite(totalAmount) || totalAmount <= 0) {
       return jsonResponse(
-        {
-          error:
-            `The ${rentalType} rental rate must be greater than zero.`,
-        },
+        { error: "Invalid payment amount." },
         400,
       );
     }
-
-    const totalAmount =
-      Math.round(rate * duration * 100) / 100;
 
     const amountInCentavos = Math.round(
       totalAmount * 100,
@@ -648,49 +711,35 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    const endDate = addRentalDuration(
-      startDate,
-      rentalType,
-      duration,
-    );
+    const endDate = isExistingBooking
+      ? existingBooking.end_date
+      : addRentalDuration(startDate, rentalType, duration);
 
     if (!isValidDate(endDate) || endDate <= startDate) {
       return jsonResponse(
-        {
-          error: "The calculated rental end date is invalid.",
-        },
+        { error: "The calculated rental end date is invalid." },
         400,
       );
     }
 
-    console.log("--------------------------------");
-    console.log("CREATING PAYMONGO CHECKOUT");
-    console.log("User ID:", user.id);
-    console.log("Apartment ID:", apartmentId);
-    console.log("Rental Type:", rentalType);
-    console.log("Duration:", duration);
-    console.log("Start Date:", startDate);
-    console.log("End Date:", endDate);
-    console.log("Total Amount:", totalAmount);
-    console.log(
-      "Pending Reservation Timeout:",
-      `${RESERVATION_TIMEOUT_MINUTES} minutes`,
-    );
-    console.log("--------------------------------");
+    // --------------------------------------------------
+    // 10. CHECK CONFIRMED BOOKINGS
+    // --------------------------------------------------
 
-    // --------------------------------------------------
-    // 9. CHECK CONFIRMED BOOKINGS
-    // --------------------------------------------------
+    let confirmedQuery = admin
+      .from("bookings")
+      .select("id")
+      .eq("apartment_id", apartmentId)
+      .eq("status", "confirmed")
+      .lt("start_date", endDate)
+      .gt("end_date", startDate);
+
+    if (bookingId !== null) {
+      confirmedQuery = confirmedQuery.neq("id", bookingId);
+    }
 
     const { data: confirmedBookings, error: confirmedError } =
-      await admin
-        .from("bookings")
-        .select("id")
-        .eq("apartment_id", apartmentId)
-        .eq("status", "confirmed")
-        .lt("start_date", endDate)
-        .gt("end_date", startDate)
-        .limit(1);
+      await confirmedQuery.limit(1);
 
     if (confirmedError) {
       throw new Error(
@@ -700,16 +749,13 @@ Deno.serve(async (req: Request) => {
 
     if (confirmedBookings?.length) {
       return jsonResponse(
-        {
-          error:
-            "This apartment is already booked for those dates. Please choose another date.",
-        },
+        { error: "This apartment is already booked for those dates. Please choose another date." },
         409,
       );
     }
 
     // --------------------------------------------------
-    // 10. CHECK AND EXPIRE PENDING RESERVATIONS
+    // 11. CHECK OTHER PENDING RESERVATIONS
     // --------------------------------------------------
 
     const activeReservationFound =
@@ -718,13 +764,13 @@ Deno.serve(async (req: Request) => {
         apartmentId,
         startDate,
         endDate,
+        bookingId,
       );
 
     if (activeReservationFound) {
       return jsonResponse(
         {
-          error:
-            "Another customer has an active or paid reservation for these dates. Please choose another date.",
+          error: "Another customer has an active or paid reservation for these dates. Please choose another date.",
           conflict: true,
         },
         409,
@@ -732,92 +778,77 @@ Deno.serve(async (req: Request) => {
     }
 
     // --------------------------------------------------
-    // 11. CREATE PENDING BOOKING
+    // 12. CREATE OR REUSE BOOKING
     // --------------------------------------------------
 
-    const { data: booking, error: bookingError } =
-      await admin
-        .from("bookings")
-        .insert({
-          user_id: user.id,
-          apartment_id: apartmentId,
-          rental_type: rentalType,
-          duration,
-          start_date: startDate,
-          end_date: endDate,
-          total_amount: totalAmount,
-          status: "pending",
-        })
-        .select("id")
-        .single();
+    if (!isExistingBooking) {
+      const { data: booking, error: bookingError } =
+        await admin
+          .from("bookings")
+          .insert({
+            user_id: user.id,
+            apartment_id: apartmentId,
+            rental_type: rentalType,
+            duration,
+            start_date: startDate,
+            end_date: endDate,
+            total_amount: totalAmount,
+            status: "pending",
+          })
+          .select("id")
+          .single();
 
-    if (bookingError?.code === "23P01") {
-      console.warn(
-        "Reservation conflict detected by database:",
-        bookingError.message,
-      );
+      if (bookingError?.code === "23P01") {
+        return jsonResponse(
+          {
+            success: false,
+            conflict: true,
+            error: "This apartment is no longer available for your selected dates. Please choose another date.",
+          },
+          409,
+        );
+      }
 
-      return jsonResponse(
-        {
-          success: false,
-          conflict: true,
-          error:
-            "This apartment is no longer available for your selected dates. Please choose another date.",
-        },
-        409,
-      );
+      if (bookingError || !booking) {
+        throw new Error(
+          `Could not create booking: ${bookingError?.message ?? "No booking record returned."}`,
+        );
+      }
+
+      bookingId = Number(booking.id);
+
+      if (
+        !Number.isSafeInteger(bookingId) ||
+        bookingId <= 0
+      ) {
+        throw new Error(
+          "Invalid booking ID returned by Supabase.",
+        );
+      }
+
+      console.log("Created new booking:", bookingId);
+    } else {
+      console.log("Reusing existing booking:", bookingId);
     }
-
-    if (bookingError || !booking) {
-      throw new Error(
-        `Could not create booking: ${
-          bookingError?.message ??
-          "No booking record returned."
-        }`,
-      );
-    }
-
-    bookingId = Number(booking.id);
-
-    if (
-      !Number.isSafeInteger(bookingId) ||
-      bookingId <= 0
-    ) {
-      throw new Error(
-        "Invalid booking ID returned by Supabase.",
-      );
-    }
-
-    console.log("Created booking:", bookingId);
 
     // --------------------------------------------------
-    // 12. BUILD PAYMONGO RETURN URLS
+    // 13. BUILD PAYMONGO RETURN URLS
     // --------------------------------------------------
 
     const finalSuccessUrl = addBookingIdToUrl(
       successUrl,
-      bookingId,
+      bookingId!,
       "success",
     );
 
     const finalCancelUrl = addBookingIdToUrl(
       cancelUrl,
-      bookingId,
+      bookingId!,
       "cancelled",
     );
 
-    console.log(
-      "PayMongo success URL:",
-      finalSuccessUrl,
-    );
-
-    console.log(
-      "PayMongo cancel URL:",
-      finalCancelUrl,
-    );
-
     // --------------------------------------------------
-    // 13. CREATE PAYMONGO CHECKOUT SESSION
+    // 14. CREATE PAYMONGO CHECKOUT SESSION
     // --------------------------------------------------
 
     const referenceNumber = `BOOKING-${bookingId}`;
@@ -871,16 +902,19 @@ Deno.serve(async (req: Request) => {
     }
 
     if (!paymongoResponse.ok) {
-      console.error("PAYMONGO HTTP STATUS:", paymongoResponse.status);
-      console.error("PAYMONGO STATUS TEXT:", paymongoResponse.statusText);
-      console.error("PAYMONGO RESPONSE BODY:", JSON.stringify(paymongoData));
-      console.error("PAYMONGO REQUEST URL:", "https://api.paymongo.com/v2/checkout_sessions");
-
-      await updateBookingStatus(
-        admin,
-        bookingId,
-        "payment_failed",
+      console.error(
+        "PAYMONGO ERROR:",
+        JSON.stringify(paymongoData),
       );
+
+      // Only change the booking status for a newly created booking.
+      if (!isExistingBooking) {
+        await updateBookingStatus(
+          admin,
+          bookingId!,
+          "payment_failed",
+        );
+      }
 
       const paymongoMessage =
         paymongoData?.errors?.[0]?.detail ??
@@ -890,8 +924,7 @@ Deno.serve(async (req: Request) => {
 
       return jsonResponse(
         {
-          error:
-            `PayMongo rejected the checkout request: ${paymongoMessage}`,
+          error: `PayMongo rejected the checkout request: ${paymongoMessage}`,
           paymongo_status: paymongoResponse.status,
           booking_id: bookingId,
         },
@@ -900,7 +933,7 @@ Deno.serve(async (req: Request) => {
     }
 
     // --------------------------------------------------
-    // 14. GET CHECKOUT SESSION DETAILS
+    // 15. GET CHECKOUT SESSION DETAILS
     // --------------------------------------------------
 
     const checkoutSessionId = paymongoData?.data?.id;
@@ -915,54 +948,68 @@ Deno.serve(async (req: Request) => {
         "https://checkout.paymongo.com/",
       )
     ) {
-      console.error(
-        "Invalid PayMongo checkout response:",
-        JSON.stringify(paymongoData),
-      );
-
-      await updateBookingStatus(
-        admin,
-        bookingId,
-        "payment_setup_failed",
-      );
+      if (!isExistingBooking) {
+        await updateBookingStatus(
+          admin,
+          bookingId!,
+          "payment_setup_failed",
+        );
+      }
 
       throw new Error(
         "PayMongo did not return a valid checkout session or checkout URL.",
       );
     }
 
-    console.log(
-      "Checkout Session ID:",
-      checkoutSessionId,
-    );
-
     // --------------------------------------------------
-    // 15. SAVE PAYMENT RECORD
+    // 16. SAVE OR UPDATE PAYMENT RECORD
     // --------------------------------------------------
 
-    const { error: paymentError } = await admin
-      .from("payments")
-      .insert({
-        booking_id: bookingId,
-        user_id: user.id,
-        amount: totalAmount,
-        currency: "PHP",
-        payment_status: "pending",
-        paymongo_checkout_session_id: checkoutSessionId,
-        checkout_url: checkoutUrl,
-      });
+    let paymentError: any = null;
+
+    if (existingPayment?.id) {
+      const { error } = await admin
+        .from("payments")
+        .update({
+          amount: totalAmount,
+          currency: "PHP",
+          payment_status: "pending",
+          paymongo_checkout_session_id: checkoutSessionId,
+          checkout_url: checkoutUrl,
+        })
+        .eq("id", existingPayment.id)
+        .eq("booking_id", bookingId);
+
+      paymentError = error;
+    } else {
+      const { error } = await admin
+        .from("payments")
+        .insert({
+          booking_id: bookingId,
+          user_id: user.id,
+          amount: totalAmount,
+          currency: "PHP",
+          payment_status: "pending",
+          paymongo_checkout_session_id: checkoutSessionId,
+          checkout_url: checkoutUrl,
+        });
+
+      paymentError = error;
+    }
 
     if (paymentError) {
       console.error(
-        "Payment database insert error:",
+        "Payment database save error:",
         paymentError.message,
       );
 
-      await updateBookingStatus(
-        admin,
-        bookingId,
-        "payment_setup_failed",
-      );
+      if (!isExistingBooking) {
+        await updateBookingStatus(
+          admin,
+          bookingId!,
+          "payment_setup_failed",
+        );
+      }
 
       throw new Error(
         `Could not save payment record: ${paymentError.message}`,
@@ -972,12 +1019,13 @@ Deno.serve(async (req: Request) => {
     paymentSaved = true;
 
     // --------------------------------------------------
-    // 16. RETURN CHECKOUT DETAILS
+    // 17. RETURN CHECKOUT DETAILS
     // --------------------------------------------------
 
     console.log("--------------------------------");
     console.log("PAYMONGO CHECKOUT CREATED");
     console.log("Booking ID:", bookingId);
+    console.log("Existing Booking:", isExistingBooking);
     console.log("Checkout Session:", checkoutSessionId);
     console.log("Amount:", totalAmount);
     console.log("--------------------------------");
@@ -1000,10 +1048,13 @@ Deno.serve(async (req: Request) => {
       message,
     );
 
+    // Do not change an existing booking's status just because
+    // a new checkout attempt failed.
     if (
       admin &&
       bookingId !== null &&
-      !paymentSaved
+      !paymentSaved &&
+      !isExistingBooking
     ) {
       await updateBookingStatus(
         admin,

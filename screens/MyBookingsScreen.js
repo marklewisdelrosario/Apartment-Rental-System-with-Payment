@@ -273,6 +273,23 @@ export default function MyBookingsScreen({ navigation }) {
     </View>
   );
 
+  const handlePayNow = (booking) => {
+    navigation.navigate("Payment", {
+      apartment: {
+        id: booking.apartment_id,
+        title: booking.apartment_title,
+        location: booking.apartment_location,
+        image_url: booking.image_url,
+      },
+      rentalType: booking.rental_type,
+      duration: booking.duration,
+      startDate: booking.start_date,
+      endDate: booking.end_date,
+      totalAmount: booking.total_amount,
+      booking_id: booking.id,
+    });
+  };
+
   const renderBooking = (booking) => {
     const status = getStatus(booking);
     const color = getStatusColor(status);
@@ -415,12 +432,24 @@ export default function MyBookingsScreen({ navigation }) {
           </View>
 
           {status === "Pending" && (
-            <View style={styles.pendingNotice}>
-              <Feather name="info" size={13} color={ORANGE} />
-              <Text style={styles.pendingText}>
-                Awaiting payment confirmation.
-              </Text>
-            </View>
+            <>
+              <View style={styles.pendingNotice}>
+                <Feather name="info" size={13} color={ORANGE} />
+                <Text style={styles.pendingText}>
+                  Awaiting payment confirmation.
+                </Text>
+              </View>
+
+              {String(booking.payment_status).toLowerCase() !== "paid" && (
+                <Pressable
+                  style={styles.payNowButton}
+                  onPress={() => handlePayNow(booking)}
+                >
+                  <Feather name="credit-card" size={15} color="#FFFFFF" />
+                  <Text style={styles.payNowText}>Pay Now</Text>
+                </Pressable>
+              )}
+            </>
           )}
 
           <Text style={styles.createdDate}>
@@ -975,6 +1004,24 @@ const styles = StyleSheet.create({
     fontSize: 9,
     color: "#92400E",
     flex: 1,
+  },
+
+  payNowButton: {
+    backgroundColor: BLUE,
+    paddingVertical: 11,
+    paddingHorizontal: 15,
+    borderRadius: 8,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    marginTop: 10,
+  },
+
+  payNowText: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontWeight: "800",
   },
 
   createdDate: {

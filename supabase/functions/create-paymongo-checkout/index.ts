@@ -510,6 +510,8 @@ Deno.serve(async (req: Request) => {
 
     const successUrl = body?.success_url;
     const cancelUrl = body?.cancel_url;
+    console.log("REQUEST SUCCESS URL:", successUrl);
+    console.log("REQUEST CANCEL URL:", cancelUrl);
 
     // --------------------------------------------------
     // 5. VALIDATE BOOKING DETAILS
@@ -867,10 +869,10 @@ Deno.serve(async (req: Request) => {
     }
 
     if (!paymongoResponse.ok) {
-      console.error(
-        "PayMongo API error:",
-        JSON.stringify(paymongoData),
-      );
+      console.error("PAYMONGO HTTP STATUS:", paymongoResponse.status);
+      console.error("PAYMONGO STATUS TEXT:", paymongoResponse.statusText);
+      console.error("PAYMONGO RESPONSE BODY:", JSON.stringify(paymongoData));
+      console.error("PAYMONGO REQUEST URL:", "https://api.paymongo.com/v2/checkout_sessions");
 
       await updateBookingStatus(
         admin,

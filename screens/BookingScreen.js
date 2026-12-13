@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { supabase } from "../services/supabase";
 
 import {
   View,
@@ -23,6 +24,9 @@ export default function BookingScreen({ route, navigation }) {
   const [duration, setDuration] = useState(1);
   const [startDate, setStartDate] = useState(new Date());
   const [showDatePicker, setShowDatePicker] = useState(false);
+  const [checkingAvailability, setCheckingAvailability] = useState(false);
+  const [availabilityMessage, setAvailabilityMessage] = useState("");
+  const [isAvailable, setIsAvailable] = useState(null);
 
   const dailyRate = Number(apartment.daily_rate || 0);
   const monthlyRate = Number(apartment.price || dailyRate * 30);
@@ -72,6 +76,8 @@ export default function BookingScreen({ route, navigation }) {
       const [year, month, day] = value.split("-").map(Number);
 
       setStartDate(new Date(year, month - 1, day));
+      setAvailabilityMessage("");
+      setIsAvailable(null);
       return;
     }
 
@@ -79,6 +85,8 @@ export default function BookingScreen({ route, navigation }) {
 
     if (selectedDate) {
       setStartDate(selectedDate);
+      setAvailabilityMessage("");
+      setIsAvailable(null);
     }
   };
 
@@ -88,15 +96,58 @@ export default function BookingScreen({ route, navigation }) {
   };
 
   // Passes the booking details to the Payment screen.
-  const handleContinue = () =>
-    navigation.navigate("Payment", {
-      apartment,
-      rentalType,
-      duration,
-      startDate: formatInputDate(startDate),
-      endDate: formatInputDate(endDate),
-      totalAmount,
-    });
+  const handleContinue = async () => {
+    if (checkingAvailability) return;
+
+    setCheckingAvailability(true);
+    setAvailabilityMessage("");
+    setIsAvailable(null);
+
+    try {
+      const formattedStartDate = formatInputDate(startDate);
+      const formattedEndDate = formatInputDate(endDate);
+
+      const { data, error } = await supabase
+        .from("bookings")
+        .select("id")
+        .eq("apartment_id", apartment.id)
+        .in("status", ["pending", "confirmed"])
+        .lt("start_date", formattedEndDate)
+        .gt("end_date", formattedStartDate)
+        .limit(1);
+
+      if (error) {
+        throw error;
+      }
+
+      if (data && data.length > 0) {
+        setIsAvailable(false);
+        setAvailabilityMessage(
+          "This apartment is already reserved for some or all of your selected dates. Please choose another date."
+        );
+        return;
+      }
+
+      setIsAvailable(true);
+
+      navigation.navigate("Payment", {
+        apartment,
+        rentalType,
+        duration,
+        startDate: formattedStartDate,
+        endDate: formattedEndDate,
+        totalAmount,
+      });
+    } catch (error) {
+      console.error("Availability check failed:", error);
+
+      setAvailabilityMessage(
+        "Unable to check apartment availability. Please try again."
+      );
+    } finally {
+      setCheckingAvailability(false);
+    }
+  };
 
   const durationText =
     rentalType === "Daily"
@@ -145,6 +196,8 @@ export default function BookingScreen({ route, navigation }) {
                   onPress={() => {
                     setRentalType(type);
                     setDuration(1);
+                    setAvailabilityMessage("");
+                    setIsAvailable(null);
                   }}
                 >
                   <Text
@@ -176,9 +229,11 @@ export default function BookingScreen({ route, navigation }) {
                 <View style={styles.stepper}>
                   <TouchableOpacity
                     style={styles.stepButton}
-                    onPress={() =>
-                      setDuration(Math.max(1, duration - 1))
-                    }
+                    onPress={() => {
+                      setDuration(Math.max(1, duration - 1));
+                      setAvailabilityMessage("");
+                      setIsAvailable(null);
+                    }}
                   >
                     <Text style={styles.stepText}>−</Text>
                   </TouchableOpacity>
@@ -187,7 +242,11 @@ export default function BookingScreen({ route, navigation }) {
 
                   <TouchableOpacity
                     style={styles.stepButton}
-                    onPress={() => setDuration(duration + 1)}
+                    onPress={() => {
+                      setDuration(duration + 1);
+                      setAvailabilityMessage("");
+                      setIsAvailable(null);
+                    }}
                   >
                     <Text style={styles.stepText}>+</Text>
                   </TouchableOpacity>
@@ -202,7 +261,11 @@ export default function BookingScreen({ route, navigation }) {
                       styles.planCard,
                       duration === plan && styles.activePlan,
                     ]}
-                    onPress={() => setDuration(plan)}
+                    onPress={() => {
+                      setDuration(plan);
+                      setAvailabilityMessage("");
+                      setIsAvailable(null);
+                    }}
                   >
                     <Text
                       style={[
@@ -398,13 +461,28 @@ export default function BookingScreen({ route, navigation }) {
               <Text style={styles.totalAmount}>
                 ₱{totalAmount.toLocaleString()}
               </Text>
+              
+              {availabilityMessage ? (
+                <View style={styles.availabilityWarning}>
+                  <Feather name="alert-circle" size={18} color="#B91C1C" />
+                  <Text style={styles.availabilityWarningText}>
+                    {availabilityMessage}
+                  </Text>
+                </View>
+              ) : null}
 
               <TouchableOpacity
-                style={styles.paymentButton}
+                style={[
+                  styles.paymentButton,
+                  checkingAvailability && { opacity: 0.6 },
+                ]}
                 onPress={handleContinue}
+                disabled={checkingAvailability}
               >
                 <Text style={styles.paymentButtonText}>
-                  Continue to Payment
+                  {checkingAvailability
+                    ? "Checking Availability..."
+                    : "Continue to Payment"}
                 </Text>
 
                 <Feather
@@ -803,6 +881,26 @@ const styles = StyleSheet.create({
     fontWeight: "900",
     marginTop: 4,
     marginBottom: 20,
+  },
+
+  availabilityWarning: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 8,
+    backgroundColor: "#FEF2F2",
+    borderWidth: 1,
+    borderColor: "#FECACA",
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 14,
+  },
+
+  availabilityWarningText: {
+    flex: 1,
+    color: "#B91C1C",
+    fontSize: 12,
+    fontWeight: "700",
+    lineHeight: 18,
   },
 
   paymentButton: {

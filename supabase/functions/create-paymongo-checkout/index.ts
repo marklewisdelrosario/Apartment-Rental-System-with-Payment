@@ -99,31 +99,16 @@ function addRentalDuration(
 ): string {
   const [year, month, day] = startDate.split("-").map(Number);
 
-  if (type === "Daily") {
-    const date = new Date(
-      Date.UTC(year, month - 1, day),
-    );
+  const date = new Date(
+    Date.UTC(year, month - 1, day),
+  );
 
-    date.setUTCDate(date.getUTCDate() + duration);
+  const totalDays =
+    type === "Daily" ? duration : duration * 30;
 
-    return date.toISOString().slice(0, 10);
-  }
+  date.setUTCDate(date.getUTCDate() + totalDays);
 
-  const targetMonth = month - 1 + duration;
-  const targetYear =
-    year + Math.floor(targetMonth / 12);
-
-  const normalizedMonth = targetMonth % 12;
-
-  const lastDay = new Date(
-    Date.UTC(targetYear, normalizedMonth + 1, 0),
-  ).getUTCDate();
-
-  return [
-    targetYear,
-    String(normalizedMonth + 1).padStart(2, "0"),
-    String(Math.min(day, lastDay)).padStart(2, "0"),
-  ].join("-");
+  return date.toISOString().slice(0, 10);
 }
 
 function getPhilippineToday(): string {
@@ -765,6 +750,23 @@ Deno.serve(async (req: Request) => {
         })
         .select("id")
         .single();
+
+    if (bookingError?.code === "23P01") {
+      console.warn(
+        "Reservation conflict detected by database:",
+        bookingError.message,
+      );
+
+      return jsonResponse(
+        {
+          success: false,
+          conflict: true,
+          error:
+            "This apartment is no longer available for your selected dates. Please choose another date.",
+        },
+        409,
+      );
+    }
 
     if (bookingError || !booking) {
       throw new Error(

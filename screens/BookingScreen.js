@@ -107,14 +107,30 @@ export default function BookingScreen({ route, navigation }) {
       const formattedStartDate = formatInputDate(startDate);
       const formattedEndDate = formatInputDate(endDate);
 
-      const { data, error } = await supabase
-        .from("bookings")
-        .select("id")
-        .eq("apartment_id", apartment.id)
-        .in("status", ["pending", "confirmed"])
-        .lt("start_date", formattedEndDate)
-        .gt("end_date", formattedStartDate)
-        .limit(1);
+      const { data, error } = await supabase.rpc(
+        "is_apartment_available",
+        {
+          p_apartment_id: apartment.id,
+          p_start_date: formattedStartDate,
+          p_end_date: formattedEndDate,
+        }
+      );
+
+      if (error) throw error;
+
+      if (data === false) {
+        setIsAvailable(false);
+        setAvailabilityMessage(
+          "This apartment is already reserved for some or all of your selected dates. Please choose another date."
+        );
+        return;
+      }
+
+      console.log("SELECTED APARTMENT ID:", apartment.id);
+      console.log("SELECTED START DATE:", formattedStartDate);
+      console.log("SELECTED END DATE:", formattedEndDate);
+      console.log("AVAILABILITY QUERY RESULT:", data);
+      console.log("AVAILABILITY QUERY ERROR:", error);
 
       if (error) {
         throw error;

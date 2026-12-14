@@ -1,4 +1,3 @@
-
 import React, { useCallback, useMemo, useState } from "react";
 import {
   View,
@@ -8,7 +7,6 @@ import {
   ScrollView,
   Pressable,
   ActivityIndicator,
-  RefreshControl,
   useWindowDimensions,
 } from "react-native";
 
@@ -40,7 +38,6 @@ export default function MyBookingsScreen({ navigation }) {
 
   const [bookings, setBookings] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [activeFilter, setActiveFilter] = useState("All");
 
@@ -224,12 +221,6 @@ export default function MyBookingsScreen({ navigation }) {
       };
     }, [loadBookings])
   );
-
-  const refresh = async () => {
-    setRefreshing(true);
-    await loadBookings();
-    setRefreshing(false);
-  };
 
   const filteredBookings = useMemo(() => {
     if (activeFilter === "All") return bookings;
@@ -452,9 +443,26 @@ export default function MyBookingsScreen({ navigation }) {
             </>
           )}
 
-          <Text style={styles.createdDate}>
-            Booked on {formatDate(booking.created_at?.slice(0, 10))}
-          </Text>
+          {status === "Confirmed" &&
+          String(booking.payment_status).toLowerCase() === "paid" && (
+            <Pressable
+              style={styles.claimCardButton}
+              onPress={() =>
+                navigation.navigate("ClaimAccessCard", {
+                  bookingId: booking.id,
+                })
+              }
+            >
+              <Feather name="credit-card" size={16} color="#FFFFFF" />
+              <Text style={styles.claimCardButtonText}>
+                Claim Your Access Card
+              </Text>
+            </Pressable>
+          )}
+
+        <Text style={styles.createdDate}>
+          Booked on {formatDate(booking.created_at?.slice(0, 10))}
+        </Text>
         </View>
       </View>
     );
@@ -475,13 +483,6 @@ export default function MyBookingsScreen({ navigation }) {
         style={styles.mainScroll}
         contentContainerStyle={styles.mainContent}
         showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={refresh}
-            colors={[BLUE]}
-          />
-        }
       >
         {/* Header - scrolls with the page like Apartment Details */}
         <View style={styles.topBar}>
@@ -493,20 +494,19 @@ export default function MyBookingsScreen({ navigation }) {
           </Pressable>
 
           <Text style={styles.pageHeaderTitle}>My Bookings</Text>
-
-          <Pressable
-            style={styles.refreshButton}
-            onPress={refresh}
-          >
-            <Feather name="refresh-cw" size={18} color={BLUE} />
-          </Pressable>
         </View>
 
         {error ? (
           <View style={styles.errorCard}>
             <Feather name="alert-circle" size={25} color={RED} />
             <Text style={styles.errorText}>{error}</Text>
-            <Pressable style={styles.retryButton} onPress={refresh}>
+            <Pressable
+              style={styles.retryButton}
+              onPress={() => {
+                setLoading(true);
+                loadBookings().finally(() => setLoading(false));
+              }}
+            >
               <Text style={styles.retryText}>Try Again</Text>
             </Pressable>
           </View>
@@ -638,16 +638,19 @@ const styles = StyleSheet.create({
     paddingBottom: 35,
   },
 
-  /* Header matching ApartmentDetailsScreen */
+  /* HEADER */
   topBar: {
     height: 52,
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
+    justifyContent: "center",
     marginBottom: 12,
+    position: "relative",
   },
 
   backButton: {
+    position: "absolute",
+    left: 0,
     width: 44,
     height: 44,
     borderRadius: 13,
@@ -662,17 +665,7 @@ const styles = StyleSheet.create({
     fontSize: 21,
     fontWeight: "800",
     color: "#17243A",
-  },
-
-  refreshButton: {
-    width: 44,
-    height: 44,
-    borderRadius: 13,
-    backgroundColor: "#FFFFFF",
-    borderWidth: 1,
-    borderColor: "#E2E8F2",
-    alignItems: "center",
-    justifyContent: "center",
+    textAlign: "center",
   },
 
   pageIntro: {
@@ -1121,5 +1114,23 @@ const styles = StyleSheet.create({
     color: "#FFFFFF",
     fontSize: 11,
     fontWeight: "700",
+  },
+
+  claimCardButton: {
+    backgroundColor: BLUE,
+    paddingVertical: 12,
+    paddingHorizontal: 15,
+    borderRadius: 9,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    marginTop: 12,
+  },
+
+  claimCardButtonText: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontWeight: "800",
   },
 });

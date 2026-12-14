@@ -1,5 +1,9 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 
+// =====================================================
+// CONFIGURATION
+// =====================================================
+
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers":
@@ -13,6 +17,10 @@ const supabase = createClient(
 );
 
 const DEVICE_API_KEY = Deno.env.get("DEVICE_API_KEY");
+
+// =====================================================
+// GET CURRENT PHILIPPINE DATE
+// =====================================================
 
 function getPhilippineDate() {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -29,6 +37,10 @@ function getPhilippineDate() {
   return `${values.year}-${values.month}-${values.day}`;
 }
 
+// =====================================================
+// NFC ACCESS VERIFICATION
+// =====================================================
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -42,7 +54,7 @@ Deno.serve(async (req) => {
   }
 
   try {
-    // Authenticate the ESP32 device
+    // 1. Authenticate ESP32
     const deviceKey = req.headers.get("x-device-key");
 
     if (!DEVICE_API_KEY || deviceKey !== DEVICE_API_KEY) {
@@ -52,6 +64,7 @@ Deno.serve(async (req) => {
       );
     }
 
+    // 2. Validate NFC card UID
     const body = await req.json();
     const cardUid = body.card_uid;
 
@@ -65,53 +78,82 @@ Deno.serve(async (req) => {
       );
     }
 
-    // Find registered NFC card
+    // 3. Find the assigned NFC card
     const { data: card, error: cardError } = await supabase
       .from("access_cards")
-      .select("booking_id, is_active")
+      .select("user_id, is_active, claim_status")
       .eq("card_uid", cardUid.toUpperCase())
       .maybeSingle();
 
     if (cardError) throw cardError;
 
-    if (!card || !card.is_active) {
+    // 4. Check card registration and status
+    if (
+      !card ||
+      !card.user_id ||
+      !card.is_active ||
+      card.claim_status !== "claimed"
+    ) {
       return Response.json(
-        { success: true, authorized: false, message: "Card not registered or inactive" },
+        {
+          success: true,
+          authorized: false,
+          message: "Card is not claimed, registered, or active",
+        },
         { headers: corsHeaders }
       );
     }
 
-    // Find associated booking
-    const { data: booking, error: bookingError } = await supabase
+    // 5. Get today's Philippine date
+    const today = getPhilippineDate();
+
+    // 6. Find the tenant's valid confirmed bookings
+    const { data: bookings, error: bookingError } = await supabase
       .from("bookings")
-      .select("status, start_date, end_date")
-      .eq("id", card.booking_id)
-      .maybeSingle();
+      .select("id")
+      .eq("user_id", card.user_id)
+      .eq("status", "confirmed")
+      .lte("start_date", today)
+      .gte("end_date", today);
 
     if (bookingError) throw bookingError;
 
-    if (!booking) {
+    if (!bookings || bookings.length === 0) {
       return Response.json(
-        { success: true, authorized: false, message: "Booking not found" },
+        {
+          success: true,
+          authorized: false,
+          message: "No valid booking for today",
+        },
         { headers: corsHeaders }
       );
     }
 
-    // Check booking status and dates
-    const today = getPhilippineDate();
+    // 7. Check for a paid booking
+    const bookingIds = bookings.map((booking) => booking.id);
 
-    const validBooking =
-      booking.status === "confirmed" &&
-      booking.start_date <= today &&
-      booking.end_date >= today;
+    const { data: payments, error: paymentError } = await supabase
+      .from("payments")
+      .select("id")
+      .eq("user_id", card.user_id)
+      .eq("payment_status", "paid")
+      .in("booking_id", bookingIds)
+      .limit(1);
 
-    if (!validBooking) {
+    if (paymentError) throw paymentError;
+
+    if (!payments || payments.length === 0) {
       return Response.json(
-        { success: true, authorized: false, message: "Booking is not currently valid" },
+        {
+          success: true,
+          authorized: false,
+          message: "Booking payment is not completed",
+        },
         { headers: corsHeaders }
       );
     }
 
+    // 8. Grant access
     return Response.json(
       {
         success: true,
@@ -125,7 +167,11 @@ Deno.serve(async (req) => {
     console.error("NFC verification error:", error);
 
     return Response.json(
-      { success: false, message: "Verification failed" },
+      {
+        success: false,
+        authorized: false,
+        message: "Verification failed",
+      },
       { status: 500, headers: corsHeaders }
     );
   }

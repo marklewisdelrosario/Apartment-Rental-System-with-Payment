@@ -13,6 +13,7 @@ import PaymentScreen from "./screens/PaymentScreen";
 import ProfileScreen from "./screens/ProfileScreen";
 import ResetPasswordScreen from "./screens/ResetPasswordScreen";
 import MyBookingsScreen from "./screens/MyBookingsScreen";
+import ClaimAccessCardScreen from "./screens/ClaimAccessCardScreen";
 
 const Stack = createNativeStackNavigator();
 
@@ -84,6 +85,12 @@ export default function App() {
         <Stack.Screen
           name="MyBookings"
           component={MyBookingsScreen}
+          options={{ headerShown: false }}
+        />
+
+        <Stack.Screen
+          name="ClaimAccessCard"
+          component={ClaimAccessCardScreen}
           options={{ headerShown: false }}
         />
       </Stack.Navigator>

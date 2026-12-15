@@ -30,15 +30,12 @@ export default function LoginScreen({ navigation }) {
   const [loading, setLoading] = useState(false);
   const [forgotLoading, setForgotLoading] = useState(false);
 
-  // Validates the login fields and signs the user in through Supabase.
+  // Signs in the user and redirects them based on their assigned role.
   const login = async () => {
     const cleanEmail = email.trim().toLowerCase();
 
     if (!cleanEmail || !password) {
-      showAlert(
-        "Missing Information",
-        "Please enter your email and password."
-      );
+      showAlert("Missing Information", "Please enter your email and password.");
       return;
     }
 
@@ -69,22 +66,42 @@ export default function LoginScreen({ navigation }) {
 
       const user = data?.user;
 
-      // Prevents users with unverified email addresses from accessing the home screen.
+      // Require a verified email before allowing access.
       if (!user?.email_confirmed_at) {
+        await supabase.auth.signOut();
+        showAlert("Email Not Verified", "Please verify your email address before signing in.");
+        return;
+      }
+
+      // Retrieve the authenticated user's role.
+      const { data: profile, error: profileError } = await supabase
+        .from("profiles")
+        .select("role")
+        .eq("id", user.id)
+        .single();
+
+      // Deny access if the profile cannot be verified.
+      if (profileError || !["admin", "tenant"].includes(profile?.role)) {
         await supabase.auth.signOut();
 
         showAlert(
-          "Email Not Verified",
-          "Please verify your email address before signing in."
+          "Account Error",
+          "Unable to verify your account role. Please contact the administrator."
         );
         return;
       }
 
+      // Redirect according to the verified role.
       navigation.reset({
         index: 0,
-        routes: [{ name: "Home" }],
+        routes: [
+          {
+            name: profile.role === "admin" ? "AdminDashboard" : "Home",
+          },
+        ],
       });
     } catch {
+      await supabase.auth.signOut();
       showAlert("Error", "Unable to log in. Please try again.");
     } finally {
       setLoading(false);

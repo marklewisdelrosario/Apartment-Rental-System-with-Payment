@@ -14,6 +14,7 @@ import ResetPasswordScreen from "./screens/ResetPasswordScreen";
 import MyBookingsScreen from "./screens/MyBookingsScreen";
 import ClaimAccessCardScreen from "./screens/ClaimAccessCardScreen";
 import AdminDashboardScreen from "./screens/AdminDashboardScreen";
+import AdminDetailsScreen from "./screens/AdminDetailsScreen";
 
 const Stack = createNativeStackNavigator();
 
@@ -97,6 +98,11 @@ export default function App() {
         <Stack.Screen
           name="AdminDashboard"
           component={AdminDashboardScreen}
+        />
+
+        <Stack.Screen
+          name="AdminDetails"
+          component={AdminDetailsScreen}
         />
       </Stack.Navigator>
     </NavigationContainer>

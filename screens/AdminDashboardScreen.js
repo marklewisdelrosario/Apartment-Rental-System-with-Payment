@@ -10,6 +10,7 @@ import {
   RefreshControl,
   TouchableOpacity,
   StatusBar,
+  Alert,
 } from "react-native";
 
 import { Feather } from "@expo/vector-icons";
@@ -129,6 +130,31 @@ export default function AdminDashboardScreen({ navigation }) {
     });
   };
 
+  const handleSignOut = async () => {
+    try {
+      const { error } = await supabase.auth.signOut();
+
+      if (error) {
+        console.error("SIGN OUT ERROR:", error);
+        Alert.alert("Sign Out Failed", error.message);
+        return;
+      }
+
+      navigation.reset({
+        index: 0,
+        routes: [{ name: "Login" }],
+      });
+
+    } catch (error) {
+      console.error("SIGN OUT ERROR:", error);
+
+      Alert.alert(
+        "Error",
+        error.message || "Unable to sign out."
+      );
+    }
+  };
+  
   return (
     <SafeAreaView style={styles.container}>
       <StatusBar
@@ -158,13 +184,21 @@ export default function AdminDashboardScreen({ navigation }) {
             </Text>
           </View>
 
-          <View style={styles.adminIcon}>
+          {/* SIGN OUT BUTTON */}
+          <TouchableOpacity
+            style={styles.signOutButton}
+            onPress={handleSignOut}
+            activeOpacity={0.75}
+          >
             <Feather
-              name="shield"
-              size={23}
-              color="#2563EB"
+              name="log-out"
+              size={17}
+              color="#DC2626"
             />
-          </View>
+            <Text style={styles.signOutText}>
+              Sign Out
+            </Text>
+          </TouchableOpacity>
         </View>
 
         {/* WELCOME BANNER */}
@@ -209,25 +243,31 @@ export default function AdminDashboardScreen({ navigation }) {
             </Text>
           </View>
 
-          <View style={[
-            styles.connectionBadge,
-            errorMessage
-              ? styles.connectionError
-              : styles.connectionSuccess
-          ]}>
-            <View style={[
-              styles.connectionDot,
+          <View
+            style={[
+              styles.connectionBadge,
               errorMessage
-                ? styles.errorDot
-                : styles.successDot
-            ]} />
+                ? styles.connectionError
+                : styles.connectionSuccess,
+            ]}
+          >
+            <View
+              style={[
+                styles.connectionDot,
+                errorMessage
+                  ? styles.errorDot
+                  : styles.successDot,
+              ]}
+            />
 
-            <Text style={[
-              styles.connectionText,
-              errorMessage
-                ? styles.errorConnectionText
-                : styles.successConnectionText
-            ]}>
+            <Text
+              style={[
+                styles.connectionText,
+                errorMessage
+                  ? styles.errorConnectionText
+                  : styles.successConnectionText,
+              ]}
+            >
               {errorMessage ? "CHECK DATA" : "DATABASE"}
             </Text>
           </View>
@@ -273,7 +313,7 @@ export default function AdminDashboardScreen({ navigation }) {
                     <View
                       style={[
                         styles.iconContainer,
-                        { backgroundColor: item.background }
+                        { backgroundColor: item.background },
                       ]}
                     >
                       <Feather
@@ -339,7 +379,6 @@ export default function AdminDashboardScreen({ navigation }) {
         <Text style={styles.footer}>
           SMART APARTMENT RENTAL SYSTEM
         </Text>
-
       </ScrollView>
     </SafeAreaView>
   );
@@ -376,6 +415,23 @@ const styles = StyleSheet.create({
     color: "#8995A6",
     letterSpacing: 2,
     marginTop: 4,
+  },
+
+  // SIGN OUT STYLES
+  signOutButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    backgroundColor: "#FEE2E2",
+    paddingHorizontal: 13,
+    paddingVertical: 11,
+    borderRadius: 12,
+  },
+
+  signOutText: {
+    color: "#DC2626",
+    fontSize: 12,
+    fontWeight: "800",
   },
 
   adminIcon: {

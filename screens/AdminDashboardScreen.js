@@ -18,10 +18,10 @@ import { useFocusEffect } from "@react-navigation/native";
 
 import { supabase } from "../services/supabase";
 
-// Dashboard sections and database tables.
 const dashboardItems = [
   {
     title: "Total Tenants",
+    subtitle: "Registered users",
     table: "profiles",
     icon: "users",
     color: "#2563EB",
@@ -29,6 +29,7 @@ const dashboardItems = [
   },
   {
     title: "Apartments",
+    subtitle: "Property listings",
     table: "apartments",
     icon: "home",
     color: "#0D9488",
@@ -36,6 +37,7 @@ const dashboardItems = [
   },
   {
     title: "Bookings",
+    subtitle: "Rental reservations",
     table: "bookings",
     icon: "calendar",
     color: "#D97706",
@@ -43,6 +45,7 @@ const dashboardItems = [
   },
   {
     title: "Payments",
+    subtitle: "Payment records",
     table: "payments",
     icon: "credit-card",
     color: "#7C3AED",
@@ -50,6 +53,7 @@ const dashboardItems = [
   },
   {
     title: "NFC Cards",
+    subtitle: "Access card records",
     table: "access_cards",
     icon: "smartphone",
     color: "#DB2777",
@@ -63,16 +67,22 @@ export default function AdminDashboardScreen({ navigation }) {
   const [refreshing, setRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
 
-  // Retrieves record counts from Supabase.
   const fetchDashboardData = async () => {
     try {
       setErrorMessage("");
 
       const results = await Promise.all(
         dashboardItems.map(async (item) => {
-          const { count, error } = await supabase
+          let query = supabase
             .from(item.table)
             .select("*", { count: "exact", head: true });
+
+          // Count tenants only, excluding administrators.
+          if (item.table === "profiles") {
+            query = query.eq("role", "tenant");
+          }
+
+          const { count, error } = await query;
 
           if (error) throw error;
 
@@ -92,8 +102,9 @@ export default function AdminDashboardScreen({ navigation }) {
       setCounts(updatedCounts);
     } catch (error) {
       console.error("ADMIN DASHBOARD ERROR:", error);
+
       setErrorMessage(
-        error.message || "Unable to load dashboard data."
+        error.message || "Unable to load database information."
       );
     } finally {
       setLoading(false);
@@ -101,20 +112,17 @@ export default function AdminDashboardScreen({ navigation }) {
     }
   };
 
-  // Refresh dashboard whenever it becomes active.
   useFocusEffect(
     useCallback(() => {
       fetchDashboardData();
     }, [])
   );
 
-  // Pull-to-refresh function.
   const onRefresh = () => {
     setRefreshing(true);
     fetchDashboardData();
   };
 
-  // Opens the selected database section.
   const openSection = (table) => {
     navigation.navigate("AdminDetails", {
       section: table,
@@ -139,7 +147,7 @@ export default function AdminDashboardScreen({ navigation }) {
           />
         }
       >
-        {/* TOP HEADER */}
+        {/* HEADER */}
         <View style={styles.topHeader}>
           <View>
             <Text style={styles.brandName}>
@@ -161,67 +169,84 @@ export default function AdminDashboardScreen({ navigation }) {
 
         {/* WELCOME BANNER */}
         <View style={styles.welcomeCard}>
-          <View style={styles.welcomeContent}>
-            <View style={styles.adminBadge}>
-              <Feather
-                name="shield"
-                size={13}
-                color="#FFFFFF"
-              />
-              <Text style={styles.adminBadgeText}>
-                ADMINISTRATOR
-              </Text>
-            </View>
-
-            <Text style={styles.welcomeTitle}>
-              Welcome Back!
-            </Text>
-
-            <Text style={styles.welcomeDescription}>
-              Manage your apartment rental system and
-              monitor your database records.
+          <View style={styles.adminBadge}>
+            <Feather
+              name="shield"
+              size={13}
+              color="#FFFFFF"
+            />
+            <Text style={styles.adminBadgeText}>
+              ADMINISTRATOR
             </Text>
           </View>
 
+          <Text style={styles.welcomeTitle}>
+            Welcome Back!
+          </Text>
+
+          <Text style={styles.welcomeDescription}>
+            Manage your apartment rental system,
+            monitor activities, and review database records.
+          </Text>
+
           <View style={styles.welcomeDecoration}>
             <Feather
-              name="layout-dashboard"
-              size={76}
-              color="rgba(255,255,255,0.13)"
+              name="grid"
+              size={85}
+              color="rgba(255,255,255,0.12)"
             />
           </View>
         </View>
 
-        {/* DATABASE OVERVIEW HEADER */}
+        {/* DATABASE OVERVIEW */}
         <View style={styles.sectionHeader}>
           <View>
             <Text style={styles.sectionTitle}>
-              Database Overview
+              Dashboard Overview
             </Text>
-
             <Text style={styles.sectionSubtitle}>
-              Your system at a glance
+              Summary of your system records
             </Text>
           </View>
 
-          <View style={styles.liveIndicator}>
-            <View style={styles.liveDot} />
-            <Text style={styles.liveText}>
-              LIVE DATA
+          <View style={[
+            styles.connectionBadge,
+            errorMessage
+              ? styles.connectionError
+              : styles.connectionSuccess
+          ]}>
+            <View style={[
+              styles.connectionDot,
+              errorMessage
+                ? styles.errorDot
+                : styles.successDot
+            ]} />
+
+            <Text style={[
+              styles.connectionText,
+              errorMessage
+                ? styles.errorConnectionText
+                : styles.successConnectionText
+            ]}>
+              {errorMessage ? "CHECK DATA" : "DATABASE"}
             </Text>
           </View>
         </View>
 
         {/* LOADING */}
         {loading ? (
-          <ActivityIndicator
-            size="large"
-            color="#2563EB"
-            style={styles.loader}
-          />
+          <View style={styles.loadingContainer}>
+            <ActivityIndicator
+              size="large"
+              color="#2563EB"
+            />
+            <Text style={styles.loadingText}>
+              Loading dashboard information...
+            </Text>
+          </View>
         ) : (
           <>
-            {/* ERROR MESSAGE */}
+            {/* ERROR */}
             {errorMessage ? (
               <View style={styles.errorBox}>
                 <Feather
@@ -229,14 +254,13 @@ export default function AdminDashboardScreen({ navigation }) {
                   size={20}
                   color="#DC2626"
                 />
-
                 <Text style={styles.errorText}>
                   {errorMessage}
                 </Text>
               </View>
             ) : null}
 
-            {/* DATABASE CARDS */}
+            {/* STATISTICS */}
             <View style={styles.grid}>
               {dashboardItems.map((item) => (
                 <TouchableOpacity
@@ -249,7 +273,7 @@ export default function AdminDashboardScreen({ navigation }) {
                     <View
                       style={[
                         styles.iconContainer,
-                        { backgroundColor: item.background },
+                        { backgroundColor: item.background }
                       ]}
                     >
                       <Feather
@@ -274,34 +298,53 @@ export default function AdminDashboardScreen({ navigation }) {
                     {item.title}
                   </Text>
 
-                  <Text style={styles.cardHint}>
-                    View records
+                  <Text style={styles.cardSubtitle}>
+                    {item.subtitle}
                   </Text>
+
+                  <View style={styles.viewRecords}>
+                    <Text style={styles.viewRecordsText}>
+                      View records
+                    </Text>
+                    <Feather
+                      name="chevron-right"
+                      size={13}
+                      color="#2563EB"
+                    />
+                  </View>
                 </TouchableOpacity>
               ))}
             </View>
           </>
         )}
 
-        {/* FOOTER */}
-        <View style={styles.footer}>
+        {/* REFRESH FOOTER */}
+        <TouchableOpacity
+          style={styles.refreshButton}
+          onPress={onRefresh}
+          disabled={refreshing}
+        >
           <Feather
             name="refresh-cw"
-            size={13}
-            color="#94A3B8"
+            size={14}
+            color="#64748B"
           />
-
-          <Text style={styles.footerText}>
-            Pull down to refresh database information.
+          <Text style={styles.refreshText}>
+            {refreshing
+              ? "Refreshing database..."
+              : "Refresh dashboard"}
           </Text>
-        </View>
+        </TouchableOpacity>
+
+        <Text style={styles.footer}>
+          SMART APARTMENT RENTAL SYSTEM
+        </Text>
 
       </ScrollView>
     </SafeAreaView>
   );
 }
 
-// STYLES
 const styles = StyleSheet.create({
   container: {
     flex: 1,
@@ -313,12 +356,11 @@ const styles = StyleSheet.create({
     paddingBottom: 35,
   },
 
-  // Top Header
   topHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: 24,
+    marginBottom: 25,
   },
 
   brandName: {
@@ -345,19 +387,14 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
 
-  // Welcome Banner
   welcomeCard: {
     backgroundColor: "#172B4D",
     borderRadius: 22,
     padding: 23,
     marginBottom: 30,
-    overflow: "hidden",
     minHeight: 190,
     justifyContent: "center",
-  },
-
-  welcomeContent: {
-    zIndex: 1,
+    overflow: "hidden",
   },
 
   adminBadge: {
@@ -390,7 +427,7 @@ const styles = StyleSheet.create({
     lineHeight: 21,
     color: "#D5DFEF",
     marginTop: 9,
-    maxWidth: "85%",
+    maxWidth: "88%",
   },
 
   welcomeDecoration: {
@@ -400,12 +437,11 @@ const styles = StyleSheet.create({
     transform: [{ rotate: "-12deg" }],
   },
 
-  // Section Header
   sectionHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: 17,
+    marginBottom: 18,
   },
 
   sectionTitle: {
@@ -420,31 +456,51 @@ const styles = StyleSheet.create({
     marginTop: 5,
   },
 
-  liveIndicator: {
+  connectionBadge: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#E7F8EF",
     paddingHorizontal: 10,
     paddingVertical: 7,
     borderRadius: 20,
     gap: 6,
   },
 
-  liveDot: {
+  connectionSuccess: {
+    backgroundColor: "#E7F8EF",
+  },
+
+  connectionError: {
+    backgroundColor: "#FEE2E2",
+  },
+
+  connectionDot: {
     width: 7,
     height: 7,
     borderRadius: 10,
+  },
+
+  successDot: {
     backgroundColor: "#16A34A",
   },
 
-  liveText: {
+  errorDot: {
+    backgroundColor: "#DC2626",
+  },
+
+  connectionText: {
     fontSize: 9,
     fontWeight: "900",
-    color: "#15803D",
     letterSpacing: 0.5,
   },
 
-  // Database Cards
+  successConnectionText: {
+    color: "#15803D",
+  },
+
+  errorConnectionText: {
+    color: "#991B1B",
+  },
+
   grid: {
     flexDirection: "row",
     flexWrap: "wrap",
@@ -459,7 +515,7 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     borderWidth: 1,
     borderColor: "#E9EDF4",
-    minHeight: 155,
+    minHeight: 185,
   },
 
   cardTop: {
@@ -485,20 +541,39 @@ const styles = StyleSheet.create({
 
   statTitle: {
     fontSize: 12,
-    fontWeight: "700",
+    fontWeight: "800",
     color: "#526176",
     marginTop: 4,
   },
 
-  cardHint: {
+  cardSubtitle: {
     fontSize: 10,
     color: "#9AA5B5",
-    marginTop: 9,
+    marginTop: 4,
   },
 
-  // Loading and Errors
-  loader: {
-    marginVertical: 45,
+  viewRecords: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginTop: 12,
+    gap: 3,
+  },
+
+  viewRecordsText: {
+    fontSize: 10,
+    fontWeight: "800",
+    color: "#2563EB",
+  },
+
+  loadingContainer: {
+    alignItems: "center",
+    paddingVertical: 50,
+  },
+
+  loadingText: {
+    fontSize: 12,
+    color: "#8995A6",
+    marginTop: 12,
   },
 
   errorBox: {
@@ -517,17 +592,31 @@ const styles = StyleSheet.create({
     flex: 1,
   },
 
-  // Footer
-  footer: {
+  refreshButton: {
     flexDirection: "row",
     justifyContent: "center",
     alignItems: "center",
-    gap: 7,
-    marginTop: 28,
+    gap: 8,
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#E9EDF4",
+    borderRadius: 13,
+    paddingVertical: 13,
+    marginTop: 25,
   },
 
-  footerText: {
+  refreshText: {
+    color: "#526176",
     fontSize: 11,
-    color: "#94A3B8",
+    fontWeight: "700",
+  },
+
+  footer: {
+    textAlign: "center",
+    fontSize: 9,
+    fontWeight: "700",
+    letterSpacing: 1,
+    color: "#A0AABC",
+    marginTop: 22,
   },
 });

@@ -1,3 +1,4 @@
+
 import React, { useCallback, useState } from "react";
 
 import {
@@ -8,6 +9,8 @@ import {
   ActivityIndicator,
   TouchableOpacity,
   RefreshControl,
+  Modal,
+  TextInput,
 } from "react-native";
 
 import { Feather } from "@expo/vector-icons";
@@ -54,6 +57,8 @@ const fieldLabels = {
   price: "Price",
   bedrooms: "Bedrooms",
   bathrooms: "Bathrooms",
+  daily_rate: "Daily Rate",
+  image_url: "Image URL",
   status: "Status",
   user_id: "Tenant ID",
   apartment_id: "Apartment ID",
@@ -81,8 +86,10 @@ const displayFields = {
   ],
   apartments: [
     "title",
+    "description",
     "location",
     "price",
+    "daily_rate",
     "bedrooms",
     "bathrooms",
     "status",
@@ -113,6 +120,40 @@ const displayFields = {
   ],
 };
 
+// Only these fields can be edited through this screen.
+const editableFields = {
+  profiles: [
+    { key: "full_name", type: "text" },
+    { key: "phone", type: "text" },
+    { key: "avatar_url", type: "text" },
+  ],
+
+  apartments: [
+    { key: "title", type: "text" },
+    { key: "description", type: "multiline" },
+    { key: "location", type: "text" },
+    { key: "price", type: "number" },
+    { key: "daily_rate", type: "number" },
+    { key: "bedrooms", type: "number" },
+    { key: "bathrooms", type: "number" },
+    { key: "status", type: "text" },
+    { key: "image_url", type: "text" },
+  ],
+
+  bookings: [
+    { key: "rental_type", type: "text" },
+    { key: "duration", type: "number" },
+    { key: "start_date", type: "text" },
+    { key: "end_date", type: "text" },
+    { key: "status", type: "text" },
+  ],
+
+  access_cards: [
+    { key: "claim_status", type: "text" },
+    { key: "is_active", type: "boolean" },
+  ],
+};
+
 const formatLabel = (key) => {
   return fieldLabels[key] || key.replace(/_/g, " ");
 };
@@ -130,12 +171,15 @@ const formatValue = (value, key) => {
     const date = new Date(value);
 
     if (!Number.isNaN(date.getTime())) {
-      return date.toLocaleDateString();
+      return key === "created_at"
+        ? date.toLocaleString()
+        : date.toLocaleDateString();
     }
   }
 
   if (
     key === "price" ||
+    key === "daily_rate" ||
     key === "total_amount" ||
     key === "amount"
   ) {
@@ -170,6 +214,7 @@ const getStatusColor = (value) => {
       "paid",
       "success",
       "available",
+      "true",
     ].includes(status)
   ) {
     return {
@@ -198,6 +243,7 @@ const getStatusColor = (value) => {
       "failed",
       "rejected",
       "unavailable",
+      "false",
     ].includes(status)
   ) {
     return {
@@ -220,8 +266,17 @@ export default function AdminDetailsScreen({ route, navigation }) {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
+  const [successMessage, setSuccessMessage] = useState("");
 
-  const fetchRecords = async () => {
+  const [editorVisible, setEditorVisible] = useState(false);
+  const [editingRecord, setEditingRecord] = useState(null);
+  const [formData, setFormData] = useState({});
+  const [saving, setSaving] = useState(false);
+  const [editError, setEditError] = useState("");
+
+  const canEdit = Boolean(editableFields[section]);
+
+  const fetchRecords = useCallback(async () => {
     try {
       setErrorMessage("");
 
@@ -250,14 +305,102 @@ export default function AdminDetailsScreen({ route, navigation }) {
       setLoading(false);
       setRefreshing(false);
     }
-  };
+  }, [section, config]);
 
   useFocusEffect(
     useCallback(() => {
       setLoading(true);
       fetchRecords();
-    }, [section])
+    }, [fetchRecords])
   );
+
+  const openEditor = (record) => {
+    const fields = editableFields[section];
+
+    if (!fields) return;
+
+    const initialData = {};
+
+    fields.forEach((field) => {
+      initialData[field.key] =
+        record[field.key] === null ||
+        record[field.key] === undefined
+          ? field.type === "boolean"
+            ? false
+            : ""
+          : record[field.key];
+    });
+
+    setEditingRecord(record);
+    setFormData(initialData);
+    setEditError("");
+    setEditorVisible(true);
+  };
+
+  const updateFormField = (key, value) => {
+    setFormData((previous) => ({
+      ...previous,
+      [key]: value,
+    }));
+  };
+
+  const saveRecord = async () => {
+    if (!editingRecord || !editableFields[section]) return;
+
+    try {
+      setSaving(true);
+      setEditError("");
+      setSuccessMessage("");
+
+      const updates = {};
+
+      for (const field of editableFields[section]) {
+        const value = formData[field.key];
+
+        if (field.type === "number") {
+          if (value === "" || value === null) {
+            throw new Error(
+              `${formatLabel(field.key)} cannot be empty.`
+            );
+          }
+
+          const numberValue = Number(value);
+
+          if (!Number.isFinite(numberValue)) {
+            throw new Error(
+              `${formatLabel(field.key)} must be a valid number.`
+            );
+          }
+
+          updates[field.key] = numberValue;
+        } else if (field.type === "boolean") {
+          updates[field.key] = Boolean(value);
+        } else {
+          updates[field.key] =
+            typeof value === "string" ? value.trim() : value;
+        }
+      }
+
+      const { error } = await supabase
+        .from(section)
+        .update(updates)
+        .eq("id", editingRecord.id);
+
+      if (error) throw error;
+
+      setEditorVisible(false);
+      setEditingRecord(null);
+      setFormData({});
+      setSuccessMessage("Record updated successfully.");
+
+      await fetchRecords();
+    } catch (error) {
+      console.error("ADMIN UPDATE ERROR:", error);
+      setEditError(error.message || "Unable to update this record.");
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const renderField = (record, key) => {
     if (!(key in record)) return null;
@@ -309,6 +452,74 @@ export default function AdminDetailsScreen({ route, navigation }) {
         <Text style={styles.fieldValue}>
           {formattedValue}
         </Text>
+      </View>
+    );
+  };
+
+  const renderEditorField = (field) => {
+    const value = formData[field.key];
+
+    if (field.type === "boolean") {
+      return (
+        <View key={field.key} style={styles.inputGroup}>
+          <Text style={styles.inputLabel}>
+            {formatLabel(field.key)}
+          </Text>
+
+          <TouchableOpacity
+            style={[
+              styles.toggleButton,
+              value ? styles.toggleActive : styles.toggleInactive,
+            ]}
+            onPress={() =>
+              updateFormField(field.key, !value)
+            }
+          >
+            <Feather
+              name={value ? "check-circle" : "x-circle"}
+              size={17}
+              color={value ? "#15803D" : "#B91C1C"}
+            />
+
+            <Text
+              style={[
+                styles.toggleText,
+                { color: value ? "#15803D" : "#B91C1C" },
+              ]}
+            >
+              {value ? "Active" : "Inactive"}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      );
+    }
+
+    return (
+      <View key={field.key} style={styles.inputGroup}>
+        <Text style={styles.inputLabel}>
+          {formatLabel(field.key)}
+        </Text>
+
+        <TextInput
+          style={[
+            styles.input,
+            field.type === "multiline" && styles.multilineInput,
+          ]}
+          value={String(value ?? "")}
+          onChangeText={(text) =>
+            updateFormField(field.key, text)
+          }
+          placeholder={`Enter ${formatLabel(field.key).toLowerCase()}`}
+          placeholderTextColor="#A0AAB8"
+          keyboardType={
+            field.type === "number" ? "numeric" : "default"
+          }
+          multiline={field.type === "multiline"}
+          textAlignVertical={
+            field.type === "multiline" ? "top" : "center"
+          }
+          editable={!saving}
+        />
       </View>
     );
   };
@@ -387,11 +598,42 @@ export default function AdminDetailsScreen({ route, navigation }) {
           </Text>
         </View>
 
-        <View style={styles.readOnlyBadge}>
-          <Feather name="lock" size={11} color="#64748B" />
-          <Text style={styles.readOnlyText}>READ ONLY</Text>
+        <View
+          style={[
+            styles.readOnlyBadge,
+            canEdit && styles.editableBadge,
+          ]}
+        >
+          <Feather
+            name={canEdit ? "edit-2" : "lock"}
+            size={11}
+            color={canEdit ? "#2563EB" : "#64748B"}
+          />
+
+          <Text
+            style={[
+              styles.readOnlyText,
+              canEdit && styles.editableText,
+            ]}
+          >
+            {canEdit ? "EDIT ENABLED" : "READ ONLY"}
+          </Text>
         </View>
       </View>
+
+      {/* SUCCESS MESSAGE */}
+      {successMessage ? (
+        <View style={styles.successBanner}>
+          <Feather name="check-circle" size={16} color="#15803D" />
+          <Text style={styles.successText}>
+            {successMessage}
+          </Text>
+
+          <TouchableOpacity onPress={() => setSuccessMessage("")}>
+            <Feather name="x" size={16} color="#15803D" />
+          </TouchableOpacity>
+        </View>
+      ) : null}
 
       {/* CONTENT */}
       {loading ? (
@@ -481,14 +723,112 @@ export default function AdminDetailsScreen({ route, navigation }) {
               {(displayFields[section] || []).map((key) =>
                 renderField(record, key)
               )}
+
+              {canEdit && (
+                <TouchableOpacity
+                  style={styles.editButton}
+                  onPress={() => openEditor(record)}
+                >
+                  <Feather name="edit-2" size={15} color="#FFFFFF" />
+                  <Text style={styles.editButtonText}>
+                    Edit Record
+                  </Text>
+                </TouchableOpacity>
+              )}
             </View>
           ))}
 
           <Text style={styles.footerText}>
-            Admin Database Viewer • Read Only
+            Admin Database Manager
           </Text>
         </ScrollView>
       )}
+
+      {/* EDIT MODAL */}
+      <Modal
+        visible={editorVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => {
+          if (!saving) setEditorVisible(false);
+        }}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContainer}>
+            <View style={styles.modalHeader}>
+              <View style={styles.modalTitleContainer}>
+                <Text style={styles.modalTitle}>
+                  Edit Record
+                </Text>
+
+                <Text style={styles.modalSubtitle}>
+                  Update the permitted information below.
+                </Text>
+              </View>
+
+              <TouchableOpacity
+                style={styles.modalClose}
+                disabled={saving}
+                onPress={() => setEditorVisible(false)}
+              >
+                <Feather name="x" size={20} color="#64748B" />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView
+              style={styles.modalScroll}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+            >
+              {(editableFields[section] || []).map(renderEditorField)}
+
+              {editError ? (
+                <View style={styles.editErrorBox}>
+                  <Feather
+                    name="alert-circle"
+                    size={15}
+                    color="#DC2626"
+                  />
+                  <Text style={styles.editErrorText}>
+                    {editError}
+                  </Text>
+                </View>
+              ) : null}
+            </ScrollView>
+
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                style={styles.cancelButton}
+                disabled={saving}
+                onPress={() => setEditorVisible(false)}
+              >
+                <Text style={styles.cancelButtonText}>
+                  Cancel
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.saveButton,
+                  saving && styles.disabledButton,
+                ]}
+                disabled={saving}
+                onPress={saveRecord}
+              >
+                {saving ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Feather name="save" size={16} color="#FFFFFF" />
+                )}
+
+                <Text style={styles.saveButtonText}>
+                  {saving ? "Saving..." : "Save Changes"}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -627,10 +967,18 @@ const styles = StyleSheet.create({
     gap: 5,
   },
 
+  editableBadge: {
+    backgroundColor: "#EAF1FF",
+  },
+
   readOnlyText: {
     color: "#64748B",
     fontSize: 9,
     fontWeight: "900",
+  },
+
+  editableText: {
+    color: "#2563EB",
   },
 
   recordsContainer: {
@@ -718,6 +1066,23 @@ const styles = StyleSheet.create({
     textTransform: "capitalize",
   },
 
+  editButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    backgroundColor: "#2563EB",
+    paddingVertical: 12,
+    borderRadius: 10,
+    marginTop: 15,
+  },
+
+  editButtonText: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontWeight: "800",
+  },
+
   messageContainer: {
     flex: 1,
     justifyContent: "center",
@@ -778,5 +1143,190 @@ const styles = StyleSheet.create({
     fontSize: 10,
     textAlign: "center",
     marginTop: 7,
+  },
+
+  successBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#DCFCE7",
+    marginHorizontal: 20,
+    marginBottom: 12,
+    padding: 11,
+    borderRadius: 9,
+    gap: 8,
+  },
+
+  successText: {
+    flex: 1,
+    color: "#15803D",
+    fontSize: 11,
+    fontWeight: "700",
+  },
+
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(15, 23, 42, 0.55)",
+    justifyContent: "center",
+    alignItems: "center",
+    padding: 18,
+  },
+
+  modalContainer: {
+    width: "100%",
+    maxWidth: 520,
+    maxHeight: "88%",
+    backgroundColor: "#FFFFFF",
+    borderRadius: 20,
+    overflow: "hidden",
+  },
+
+  modalHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    padding: 19,
+    borderBottomWidth: 1,
+    borderBottomColor: "#EEF1F5",
+  },
+
+  modalTitleContainer: {
+    flex: 1,
+  },
+
+  modalTitle: {
+    color: "#172B4D",
+    fontSize: 19,
+    fontWeight: "900",
+  },
+
+  modalSubtitle: {
+    color: "#94A3B8",
+    fontSize: 11,
+    marginTop: 5,
+  },
+
+  modalClose: {
+    width: 35,
+    height: 35,
+    borderRadius: 10,
+    backgroundColor: "#F1F5F9",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  modalScroll: {
+    paddingHorizontal: 19,
+    paddingTop: 15,
+  },
+
+  inputGroup: {
+    marginBottom: 15,
+  },
+
+  inputLabel: {
+    color: "#475569",
+    fontSize: 11,
+    fontWeight: "800",
+    marginBottom: 7,
+  },
+
+  input: {
+    backgroundColor: "#F8FAFC",
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    borderRadius: 10,
+    paddingHorizontal: 13,
+    paddingVertical: 12,
+    color: "#172B4D",
+    fontSize: 13,
+  },
+
+  multilineInput: {
+    minHeight: 90,
+    textAlignVertical: "top",
+  },
+
+  toggleButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
+    padding: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+
+  toggleActive: {
+    backgroundColor: "#F0FDF4",
+    borderColor: "#BBF7D0",
+  },
+
+  toggleInactive: {
+    backgroundColor: "#FEF2F2",
+    borderColor: "#FECACA",
+  },
+
+  toggleText: {
+    fontSize: 12,
+    fontWeight: "800",
+  },
+
+  editErrorBox: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    backgroundColor: "#FEF2F2",
+    padding: 11,
+    borderRadius: 9,
+    marginBottom: 15,
+    gap: 8,
+  },
+
+  editErrorText: {
+    flex: 1,
+    color: "#B91C1C",
+    fontSize: 11,
+    lineHeight: 17,
+  },
+
+  modalActions: {
+    flexDirection: "row",
+    padding: 16,
+    gap: 10,
+    borderTopWidth: 1,
+    borderTopColor: "#EEF1F5",
+  },
+
+  cancelButton: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 13,
+    backgroundColor: "#F1F5F9",
+    borderRadius: 10,
+  },
+
+  cancelButtonText: {
+    color: "#475569",
+    fontSize: 12,
+    fontWeight: "800",
+  },
+
+  saveButton: {
+    flex: 1.4,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    paddingVertical: 13,
+    backgroundColor: "#2563EB",
+    borderRadius: 10,
+  },
+
+  saveButtonText: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontWeight: "800",
+  },
+
+  disabledButton: {
+    opacity: 0.6,
   },
 });
